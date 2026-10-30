@@ -24,7 +24,52 @@ const CALLS_TIME_ZONE = 'Africa/Casablanca';
 const DAILY_STATS_CACHE_TTL = 30000;
 
 function getApiBaseUrl() {
-  return (process.env.THREECX_API_URL || '').replace(/#.*$/, '').replace(/\/xapi\/v1\/?$/, '').replace(/\/$/, '');
+  const configuredUrl = String(process.env.THREECX_API_URL || '')
+    .trim()
+    .replace(/^(['"])(.*)\1$/, '$2');
+  let parsedUrl;
+
+  try {
+    parsedUrl = new URL(configuredUrl);
+  } catch {
+    const error = new Error(
+      'THREECX_API_URL est absente ou invalide. Configurez une URL complète, par exemple https://pbx.example:5001, sans guillemets.'
+    );
+    error.statusCode = 500;
+    error.error = 'INVALID_THREECX_API_URL';
+    throw error;
+  }
+
+  if (!['http:', 'https:'].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
+    const error = new Error(
+      'THREECX_API_URL est invalide. Utilisez une URL HTTP ou HTTPS complète, sans identifiants intégrés.'
+    );
+    error.statusCode = 500;
+    error.error = 'INVALID_THREECX_API_URL';
+    throw error;
+  }
+
+  if (parsedUrl.pathname.replace(/\/+$/, '') === '/xapi/v1') {
+    parsedUrl.pathname = '';
+  }
+  parsedUrl.search = '';
+  parsedUrl.hash = '';
+  return parsedUrl.toString().replace(/\/$/, '');
+}
+
+async function fetch3cx(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    const causeCode = error.cause?.code || error.cause?.name || 'NETWORK_ERROR';
+    const connectionError = new Error(
+      `Connexion au serveur 3CX impossible depuis le backend déployé (${causeCode}). Vérifiez le DNS, le certificat HTTPS et le filtrage réseau de THREECX_API_URL.`
+    );
+    connectionError.statusCode = 502;
+    connectionError.error = 'THREECX_CONNECTION_FAILED';
+    connectionError.cause = error;
+    throw connectionError;
+  }
 }
 
 async function getAccessToken() {
@@ -45,7 +90,7 @@ async function getAccessToken() {
       client_id: process.env.THREECX_CLIENT_ID,
       client_secret: process.env.THREECX_CLIENT_SECRET,
     });
-    const response = await fetch(`${getApiBaseUrl()}/connect/token`, {
+    const response = await fetch3cx(`${getApiBaseUrl()}/connect/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body,
@@ -257,7 +302,7 @@ async function fetchReportRows(reportName, functionName, parameters, token) {
 
   for (let skip = 0; skip < 20000; skip += pageSize) {
     const queryParams = new URLSearchParams({ $top: String(pageSize), $skip: String(skip) });
-    const response = await fetch(`${getApiBaseUrl()}/xapi/v1/${reportName}/${functionName}(${parameters})?${queryParams}`, {
+    const response = await fetch3cx(`${getApiBaseUrl()}/xapi/v1/${reportName}/${functionName}(${parameters})?${queryParams}`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
     });
 
@@ -843,6 +888,7 @@ async function get3CxManagerStats() {
 }
 
 module.exports = {
+  getApiBaseUrl,
   fetchCallsFrom3CX,
   get3CxDailyManagerStats,
   get3CxOverview,

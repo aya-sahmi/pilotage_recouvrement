@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { fetchCallsFrom3CX, get3CxOverview, get3CxManagerStats } = require('../services/3cx.service');
+const { fetchCallsFrom3CX, get3CxOverview, get3CxManagerStats, getApiBaseUrl } = require('../services/3cx.service');
 
 test('fetchCallsFrom3CX falls back to mock data when no 3CX API is configured', async () => {
   delete process.env.THREECX_API_URL;
@@ -48,6 +48,51 @@ test('fetchCallsFrom3CX does not use the one-time 3CX API key as a bearer token'
       if (originalEnv[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnv[key];
     }
+  }
+});
+
+test('3CX network failures expose the underlying connection code', async () => {
+  const envKeys = ['THREECX_API_URL', 'THREECX_CLIENT_ID', 'THREECX_CLIENT_SECRET'];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+
+  process.env.THREECX_API_URL = 'https://pbx.example:5001';
+  process.env.THREECX_CLIENT_ID = 'test-client';
+  process.env.THREECX_CLIENT_SECRET = 'test-secret';
+  global.fetch = async () => {
+    const error = new TypeError('fetch failed');
+    error.cause = Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+    throw error;
+  };
+
+  try {
+    await assert.rejects(fetchCallsFrom3CX(), (error) => (
+      error.statusCode === 502
+      && error.error === 'THREECX_CONNECTION_FAILED'
+      && error.message.includes('ENOTFOUND')
+    ));
+  } finally {
+    global.fetch = originalFetch;
+    for (const key of envKeys) {
+      if (originalEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    }
+  }
+});
+
+test('3CX invalid API URLs return a configuration error without exposing the URL', async () => {
+  const originalUrl = process.env.THREECX_API_URL;
+  process.env.THREECX_API_URL = 'pbx.example:5001';
+  try {
+    assert.throws(() => getApiBaseUrl(), (error) => (
+      error.statusCode === 500
+      && error.error === 'INVALID_THREECX_API_URL'
+      && error.message.includes('THREECX_API_URL')
+      && !error.message.includes('pbx.example')
+    ));
+  } finally {
+    if (originalUrl === undefined) delete process.env.THREECX_API_URL;
+    else process.env.THREECX_API_URL = originalUrl;
   }
 });
 
