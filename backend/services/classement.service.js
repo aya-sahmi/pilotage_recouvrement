@@ -187,6 +187,8 @@ async function persistEncaissementsImport({ fileName, rows }) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('LOCK TABLE encaissements_imports IN EXCLUSIVE MODE');
+    await client.query('DELETE FROM encaissements');
     await client.query('DELETE FROM encaissements_imports');
     const { rows: created } = await client.query(
       'INSERT INTO encaissements_imports (nom_fichier, nombre_lignes) VALUES ($1, $2) RETURNING id',
@@ -258,7 +260,7 @@ async function getEncaissementRanking(period, group) {
        AND date_encaissement >= (CURRENT_DATE - ($2 || ' months')::interval)::date
        AND COALESCE(TRIM(${column}), '') <> ''
      GROUP BY LOWER(TRIM(${column}))
-     ORDER BY SUM(montant) DESC, MIN(TRIM(${column})) ASC`,
+     ORDER BY SUM(commission) DESC, MIN(TRIM(${column})) ASC`,
     [latestImport.id, String(months)]
   );
 
@@ -285,7 +287,7 @@ async function getCurrentMonthRanking(group) {
           encaissement: Number(row.encaissement || 0),
           commission: Number(row.commission || 0),
         }))
-        .sort((a, b) => b.encaissement - a.encaissement),
+        .sort((a, b) => b.commission - a.commission),
     };
   }
 
@@ -293,11 +295,13 @@ async function getCurrentMonthRanking(group) {
     const { import: rankingImport, rows } = await getLatestClientRanking();
     return {
       import: rankingImport,
-      rows: rows.map((row) => ({
-        nom: row.nom,
-        encaissement: Number(row.encaissement || 0),
-        commission: Number(row.commission_srm || 0),
-      })),
+      rows: rows
+        .map((row) => ({
+          nom: row.nom,
+          encaissement: Number(row.encaissement || 0),
+          commission: Number(row.commission_srm || 0),
+        }))
+        .sort((a, b) => b.commission - a.commission),
     };
   }
 
@@ -314,7 +318,7 @@ async function getCurrentMonthRanking(group) {
      LEFT JOIN gestionnaires g ON g.id = p.gestionnaire_id
      WHERE p.import_id = $1
      GROUP BY COALESCE(NULLIF(TRIM(g.nom_affichage), ''), p.nom_source)
-     ORDER BY SUM(p.encaissement) DESC`,
+     ORDER BY SUM(p.commission) DESC`,
     [importId]
   );
   return {

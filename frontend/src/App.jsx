@@ -37,7 +37,8 @@ import {
   YAxis,
 } from 'recharts';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL
+  || (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api');
 
 function apiFetch(endpoint, options = {}) {
   const config = {
@@ -641,6 +642,7 @@ function ImportsPage() {
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5 xl:col-span-2">
           <h3 className="mb-2 text-xl font-bold text-white">Type 5 : Encaissements globaux (1er janvier → aujourd’hui)</h3>
+          <p className="mb-4 text-sm text-slate-400">Chaque nouvel import remplace les données d’encaissement précédentes.</p>
           <input type="file" accept=".xlsx" onChange={(e) => setFileMap((prev) => ({ ...prev, encaissements: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-fuchsia-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
           <button onClick={() => submitImport('encaissements')} className="rounded-2xl bg-gradient-to-r from-fuchsia-400 to-pink-500 px-4 py-3 font-bold text-slate-950">Importer les encaissements</button>
         </div>
@@ -1085,6 +1087,8 @@ const ENCAISSEMENT_GROUPS = [
 
 function TVEncaissementSlide({ period }) {
   const [state, setState] = useState({ loading: true, error: '', data: null });
+  const primaryMetric = 'commission';
+  const secondaryMetric = 'encaissement';
 
   useEffect(() => {
     let mounted = true;
@@ -1103,16 +1107,23 @@ function TVEncaissementSlide({ period }) {
 
   return (
     <section className="min-h-screen px-4">
-      <TVSlideHeading eyebrow="Classement par encaissement" title={ENCAISSEMENT_PERIOD_LABELS[period]} subtitle="Du plus grand au plus petit encaissement" />
+      <TVSlideHeading
+        eyebrow="Classement par commission"
+        title={ENCAISSEMENT_PERIOD_LABELS[period]}
+        subtitle="Du plus grand au plus petit montant de commission"
+      />
       <div className="mx-auto grid max-w-[2400px] gap-4 lg:grid-cols-3">
         {ENCAISSEMENT_GROUPS.map((group, groupIndex) => {
           const rows = (state.data[groupIndex]?.rows || []).slice(0, 10);
-          const max = rows[0]?.encaissement || 0;
+          const max = rows[0]?.[primaryMetric] || 0;
           return (
             <div key={group.id} className="rounded-3xl border border-cyan-300/20 bg-slate-900/70 p-4 shadow-xl">
               <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
                 <p className="text-sm font-bold uppercase tracking-[0.25em] text-cyan-300">{group.label}</p>
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Encaissement <span className="text-emerald-300">/ Commission</span></p>
+                <p className="text-[10px] uppercase tracking-wide text-slate-400">
+                  Commission
+                  <span className="text-emerald-300"> / Encaissement</span>
+                </p>
               </div>
               {rows.length ? (
                 <div className="space-y-2">
@@ -1122,12 +1133,12 @@ function TVEncaissementSlide({ period }) {
                         <span className="w-8 text-center text-sm font-black text-cyan-200">#{index + 1}</span>
                         <span className="min-w-0 flex-1 truncate font-semibold">{row.nom}</span>
                         <div className="text-right leading-tight">
-                          <p className="font-black">{formatCurrencyPrecise(row.encaissement)}</p>
-                          <p className="text-xs font-bold text-emerald-300">{formatCurrencyPrecise(row.commission)}</p>
+                          <p className="font-black">{formatCurrencyPrecise(row[primaryMetric])}</p>
+                          <p className="text-xs font-bold text-emerald-300">{formatCurrencyPrecise(row[secondaryMetric])}</p>
                         </div>
                       </div>
                       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
-                        <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-500" style={{ width: `${max > 0 ? (row.encaissement / max) * 100 : 0}%` }} />
+                        <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-500" style={{ width: `${max > 0 ? (row[primaryMetric] / max) * 100 : 0}%` }} />
                       </div>
                     </div>
                   ))}
