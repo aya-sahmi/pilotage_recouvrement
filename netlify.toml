@@ -9,3 +9,4 @@
 
 [build.environment]
   VITE_NETLIFY_IMPORTS = "true"
+  SECRETS_SCAN_OMIT_KEYS = "THREECX_CLIENT_ID"
