@@ -1,4 +1,5 @@
 [build]
+  base = "."
   command = "npm ci --prefix backend && npm ci --include=dev --prefix frontend && npm run build --prefix frontend"
   publish = "frontend/dist"
   functions = "backend/netlify/functions"
