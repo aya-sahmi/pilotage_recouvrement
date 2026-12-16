@@ -37,8 +37,45 @@ import {
   YAxis,
 } from 'recharts';
 
-const API_BASE = import.meta.env.VITE_API_URL
+const RAW_API_BASE = import.meta.env.VITE_API_URL
   || (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api');
+// Ajoute /api si VITE_API_URL ne contient que l'adresse du serveur (ex. lien Cloudflare)
+const API_BASE = /\/api\/?$/.test(RAW_API_BASE)
+  ? RAW_API_BASE.replace(/\/$/, '')
+  : `${RAW_API_BASE.replace(/\/$/, '')}/api`;
+const MAX_IMPORT_SIZE = 300 * 1024 * 1024;
+const NETLIFY_IMPORTS = import.meta.env.VITE_NETLIFY_IMPORTS === 'true';
+const NETLIFY_MAX_IMPORT_SIZE = 50 * 1000 * 1000;
+
+async function importViaStorage(type, file) {
+  const { id, uploadUrl } = await apiFetch('/imports/upload', {
+    method: 'POST',
+    body: JSON.stringify({ type, name: file.name, size: file.size }),
+  });
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  if (!uploadResponse.ok) {
+    throw new Error(`Le transfert du fichier vers Supabase a échoué (${uploadResponse.status}). Vérifiez la taille autorisée du bucket.`);
+  }
+  const start = await fetch('/.netlify/functions/import-background', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  if (!start.ok) throw new Error(`Impossible de démarrer le traitement de l’import (${start.status}).`);
+
+  const deadline = Date.now() + 17 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const job = await apiFetch(`/imports/upload/${id}`);
+    if (job.status === 'done') return job.result;
+    if (job.status === 'failed' || job.status === 'unknown') throw new Error(job.error);
+  }
+  throw new Error('Délai de suivi dépassé. Vérifiez l’historique avant de réessayer.');
+}
 
 function apiFetch(endpoint, options = {}) {
   const config = {
@@ -295,7 +332,7 @@ function DashboardPage() {
   }
 
   if (!data) {
-    return <EmptyState title="Aucune donnée disponible" description="Importer un fichier ou vérifier la base Neon." />;
+    return <EmptyState title="Aucune donnée disponible" description="Importer un fichier ou vérifier la base Supabase." />;
   }
 
   return (
@@ -568,6 +605,7 @@ function ControlePage() {
 
 function ImportsPage() {
   const [results, setResults] = useState([]);
+  const [importing, setImporting] = useState(false);
   const [fileMap, setFileMap] = useState({
     performance: null,
     portefeuille: null,
@@ -576,6 +614,25 @@ function ImportsPage() {
     encaissements: null,
   });
 
+  const selectImportFile = (type, event) => {
+    const file = event.target.files?.[0] || null;
+    const sizeLimit = NETLIFY_IMPORTS ? NETLIFY_MAX_IMPORT_SIZE : MAX_IMPORT_SIZE;
+    if (file && file.size > sizeLimit) {
+      alert(`Le fichier dépasse la taille maximale autorisée de ${NETLIFY_IMPORTS ? '50' : '300'} Mo.`);
+      event.target.value = '';
+      setFileMap((prev) => ({ ...prev, [type]: null }));
+      return;
+    }
+    if (NETLIFY_IMPORTS && file && !file.name.toLowerCase().endsWith('.xlsx')) {
+      alert('Sur Netlify, seul le format .xlsx est accepté.');
+      event.target.value = '';
+      setFileMap((prev) => ({ ...prev, [type]: null }));
+      return;
+    }
+
+    setFileMap((prev) => ({ ...prev, [type]: file }));
+  };
+
   useEffect(() => {
     apiFetch('/imports')
       .then((payload) => setResults(payload.rows || payload))
@@ -583,25 +640,34 @@ function ImportsPage() {
   }, []);
 
   const submitImport = async (type) => {
+    if (importing) return;
     const file = fileMap[type];
     if (!file) {
       alert('Veuillez sélectionner un fichier Excel.');
       return;
     }
-    const formData = new FormData();
-    formData.append('file', file);
-
+    setImporting(true);
     try {
-      const imported = await apiFetch(`/imports/${type}`, {
-        method: 'POST',
-        body: formData,
-      });
+      let imported;
+      if (NETLIFY_IMPORTS) {
+        imported = await importViaStorage(type, file);
+      } else {
+        const formData = new FormData();
+        formData.append('file', file);
+        imported = await apiFetch(`/imports/${type}`, { method: 'POST', body: formData });
+      }
       const importedCount = Number(imported?.stats?.importees || 0);
-      alert(`Import réussi : ${formatNumber(importedCount)} ligne(s) importée(s).`);
+      const ignoredRows = imported?.ignoredRows || [];
+      const ignoredMessage = ignoredRows.length
+        ? `\n${formatNumber(ignoredRows.length)} ligne(s) ignorée(s) :\n${ignoredRows.map((row) => `Ligne ${row.ligne} : ${row.nomPrenom}`).join('\n')}`
+        : '';
+      alert(`Import réussi : ${formatNumber(importedCount)} ligne(s) importée(s).${ignoredMessage}`);
       const updated = await apiFetch('/imports');
       setResults(updated.rows || updated);
     } catch (error) {
       alert(error.message);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -618,33 +684,34 @@ function ImportsPage() {
 
   return (
     <>
-      <SectionTitle title="Imports" subtitle="Import des fichiers Excel" />
+      <SectionTitle title="Imports" subtitle={`Import des fichiers Excel (${NETLIFY_IMPORTS ? '50' : '300'} Mo maximum par fichier)`} />
+      {importing && <p className="mb-4 text-cyan-300">Import en cours, veuillez patienter…</p>}
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <h3 className="mb-4 text-xl font-bold text-white">Type 1 : Performance</h3>
-          <input type="file" accept=".xlsx,.xls" onChange={(e) => setFileMap((prev) => ({ ...prev, performance: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-cyan-500 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
-          <button onClick={() => submitImport('performance')} className="rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-3 font-bold text-white">Importer performance</button>
+          <input type="file" accept=".xlsx,.xls" onChange={(e) => selectImportFile('performance', e)} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-cyan-500 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
+          <button disabled={importing} onClick={() => submitImport('performance')} className="rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-3 font-bold text-white">Importer performance</button>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <h3 className="mb-4 text-xl font-bold text-white">Type 2 : Portefeuille</h3>
-          <input type="file" accept=".xlsx,.xls" onChange={(e) => setFileMap((prev) => ({ ...prev, portefeuille: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-violet-500 file:px-4 file:py-3 file:font-semibold file:text-white" />
-          <button onClick={() => submitImport('portefeuille')} className="rounded-2xl bg-gradient-to-r from-violet-500 to-purple-600 px-4 py-3 font-bold text-white">Importer portefeuille</button>
+          <input type="file" accept=".xlsx,.xls" onChange={(e) => selectImportFile('portefeuille', e)} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-violet-500 file:px-4 file:py-3 file:font-semibold file:text-white" />
+          <button disabled={importing} onClick={() => submitImport('portefeuille')} className="rounded-2xl bg-gradient-to-r from-violet-500 to-purple-600 px-4 py-3 font-bold text-white">Importer portefeuille</button>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <h3 className="mb-2 text-xl font-bold text-white">Type 3 : Classement des responsables</h3>
-          <input type="file" accept=".xlsx,.xls" onChange={(e) => setFileMap((prev) => ({ ...prev, responsables: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-amber-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
-          <button onClick={() => submitImport('responsables')} className="rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-3 font-bold text-slate-950">Importer le classement responsables</button>
+          <input type="file" accept=".xlsx,.xls" onChange={(e) => selectImportFile('responsables', e)} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-amber-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
+          <button disabled={importing} onClick={() => submitImport('responsables')} className="rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-3 font-bold text-slate-950">Importer le classement responsables</button>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <h3 className="mb-2 text-xl font-bold text-white">Type 4 : Classement des clients</h3>
-          <input type="file" accept=".xlsx,.xls" onChange={(e) => setFileMap((prev) => ({ ...prev, clients: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-emerald-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
-          <button onClick={() => submitImport('clients')} className="rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 px-4 py-3 font-bold text-slate-950">Importer le classement clients</button>
+          <input type="file" accept=".xlsx,.xls" onChange={(e) => selectImportFile('clients', e)} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-emerald-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
+          <button disabled={importing} onClick={() => submitImport('clients')} className="rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 px-4 py-3 font-bold text-slate-950">Importer le classement clients</button>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5 xl:col-span-2">
           <h3 className="mb-2 text-xl font-bold text-white">Type 5 : Encaissements globaux (1er janvier → aujourd’hui)</h3>
           <p className="mb-4 text-sm text-slate-400">Chaque nouvel import remplace les données d’encaissement précédentes.</p>
-          <input type="file" accept=".xlsx" onChange={(e) => setFileMap((prev) => ({ ...prev, encaissements: e.target.files?.[0] || null }))} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-fuchsia-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
-          <button onClick={() => submitImport('encaissements')} className="rounded-2xl bg-gradient-to-r from-fuchsia-400 to-pink-500 px-4 py-3 font-bold text-slate-950">Importer les encaissements</button>
+          <input type="file" accept=".xlsx" onChange={(e) => selectImportFile('encaissements', e)} className="mb-4 block w-full text-sm text-slate-300 file:mr-4 file:rounded-2xl file:border-0 file:bg-fuchsia-400 file:px-4 file:py-3 file:font-semibold file:text-slate-950" />
+          <button disabled={importing} onClick={() => submitImport('encaissements')} className="rounded-2xl bg-gradient-to-r from-fuchsia-400 to-pink-500 px-4 py-3 font-bold text-slate-950">Importer les encaissements</button>
         </div>
       </div>
 

@@ -121,10 +121,6 @@ async function insertImportLog(type, fileName, parsed, runQuery = query) {
 
 async function persistPerformanceRows(importId, rows, runQuery = query) {
   for (const row of rows || []) {
-    const gestionnaireId = await getGestionnaireIdByName(
-      row.nomPrenom || row.nom_prenom || row.gestionnaire || '',
-      runQuery
-    );
     await runQuery(
       `INSERT INTO performances (
         gestionnaire_id,
@@ -138,7 +134,7 @@ async function persistPerformanceRows(importId, rows, runQuery = query) {
         created_at
       ) VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, NOW())`,
       [
-        gestionnaireId,
+        row.gestionnaireId,
         importId,
         row.nomPrenom || row.nom_prenom || row.gestionnaire || null,
         Number(row.encaissement || 0),
@@ -224,8 +220,30 @@ async function importPerformance(req, res, next) {
     try {
       await client.query('BEGIN');
       const runQuery = (text, params) => client.query(text, params);
+      const matchedRows = [];
+      const ignoredRows = [];
+      for (const row of parsed.rows) {
+        const gestionnaireId = await getGestionnaireIdByName(row.nomPrenom, runQuery);
+        if (gestionnaireId) {
+          matchedRows.push({ ...row, gestionnaireId });
+        } else {
+          ignoredRows.push({ nomPrenom: row.nomPrenom, ligne: row.ligne });
+        }
+      }
+
+      if (!matchedRows.length) {
+        const error = new Error(`Aucun gestionnaire reconnu. Lignes ignorées : ${ignoredRows.map((row) => `${row.ligne} (${row.nomPrenom})`).join(', ')}.`);
+        error.statusCode = 400;
+        error.error = 'NO_MATCHING_MANAGERS';
+        throw error;
+      }
+
+      parsed.rows = matchedRows;
+      parsed.ignoredRows = ignoredRows;
+      parsed.stats.importees = matchedRows.length;
+      parsed.stats.erreurs = ignoredRows.length;
       importRecord = await insertImportLog('performance', file.originalname, parsed, runQuery);
-      await persistPerformanceRows(importRecord.id, parsed.rows, runQuery);
+      await persistPerformanceRows(importRecord.id, matchedRows, runQuery);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');

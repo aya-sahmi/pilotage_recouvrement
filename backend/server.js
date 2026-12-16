@@ -1,7 +1,6 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 const express = require('express');
 const cors = require('cors');
-const path = require('path');
 const dashboardRoutes = require('./routes/dashboard.routes');
 const performanceRoutes = require('./routes/performance.routes');
 const portefeuilleRoutes = require('./routes/portefeuille.routes');
@@ -15,7 +14,10 @@ const app = express();
 const port = Number(process.env.PORT || 5000);
 
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  origin: (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   credentials: true,
 }));
 
@@ -41,6 +43,10 @@ app.use('/api/controle', require('./routes/controle.routes'));
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(port, () => {
-  console.log(`Backend running on http://localhost:${port}`);
-});
+if (require.main === module) {
+  app.listen(port, () => {
+    console.log(`Backend running on http://localhost:${port}`);
+  });
+}
+
+module.exports = app;

@@ -11,6 +11,14 @@ function errorHandler(err, req, res, next) {
     return next(err);
   }
 
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({
+      success: false,
+      message: 'Le fichier dépasse la taille maximale autorisée de 300 Mo.',
+      error: 'FILE_TOO_LARGE',
+    });
+  }
+
   const statusCode = err.statusCode || 500;
 
   res.status(statusCode).json({
