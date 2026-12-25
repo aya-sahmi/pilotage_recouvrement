@@ -8,6 +8,11 @@ après l'import. Les compteurs de l'historique indiquent le nombre de lignes
 importées et ignorées. Si aucun gestionnaire n'est reconnu, aucun import n'est
 enregistré.
 
+Chaque import réussi de classement des gestionnaires, responsables ou clients
+remplace les données et l'historique précédents du même type. Les encaissements
+fonctionnent également par remplacement. Un échec conserve l'import précédent ;
+les imports de portefeuille ne sont pas concernés.
+
 ## Déploiement Netlify
 
 Attention : aucune authentification n'est prévue dans ce projet. Le site et

@@ -242,6 +242,27 @@ async function importPerformance(req, res, next) {
       parsed.ignoredRows = ignoredRows;
       parsed.stats.importees = matchedRows.length;
       parsed.stats.erreurs = ignoredRows.length;
+      await runQuery('LOCK TABLE imports IN EXCLUSIVE MODE');
+      const { rows: dependencies } = await runQuery(
+        `SELECT EXISTS (
+           SELECT 1 FROM imports i
+           WHERE i.type_import = 'CLASSEMENT'
+             AND (EXISTS (SELECT 1 FROM dossiers d WHERE d.import_id = i.id)
+               OR EXISTS (SELECT 1 FROM appels_3cx a WHERE a.import_id = i.id)
+               OR EXISTS (SELECT 1 FROM controles_donnees c WHERE c.import_id = i.id))
+         ) AS has_dependencies`
+      );
+      if (dependencies[0].has_dependencies) {
+        const error = new Error('Un ancien import de classement est lié à d’autres données. Son remplacement automatique est impossible.');
+        error.statusCode = 409;
+        error.error = 'IMPORT_HAS_DEPENDENCIES';
+        throw error;
+      }
+      await runQuery(
+        `DELETE FROM performances
+         WHERE import_id IN (SELECT id FROM imports WHERE type_import = 'CLASSEMENT')`
+      );
+      await runQuery("DELETE FROM imports WHERE type_import = 'CLASSEMENT'");
       importRecord = await insertImportLog('performance', file.originalname, parsed, runQuery);
       await persistPerformanceRows(importRecord.id, matchedRows, runQuery);
       await client.query('COMMIT');
