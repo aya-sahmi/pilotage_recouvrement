@@ -30,6 +30,9 @@ async function persistRankingImport({ type, fileName, rows }) {
 
   try {
     await client.query('BEGIN');
+    await client.query(`LOCK TABLE ${importTable} IN EXCLUSIVE MODE`);
+    await client.query(`DELETE FROM ${rankingTable} WHERE import_id IN (SELECT id FROM ${importTable})`);
+    await client.query(`DELETE FROM ${importTable}`);
     const importResult = await client.query(
       `INSERT INTO ${importTable} (nom_fichier, nombre_lignes)
        VALUES ($1, $2)
@@ -234,6 +237,41 @@ const GROUP_COLUMNS = {
   clients: 'client',
 };
 
+async function getClientMonthlyHistory(clientName) {
+  await ensureEncaissementTables();
+  const { rows: imports } = await query(
+    'SELECT id, nom_fichier, date_import FROM encaissements_imports ORDER BY date_import DESC, id DESC LIMIT 1'
+  );
+  const latestImport = imports[0];
+  if (!latestImport) return { import: null, client: clientName, rows: [] };
+
+  const { rows } = await query(
+    `SELECT TO_CHAR(DATE_TRUNC('month', date_encaissement), 'YYYY-MM') AS mois,
+            SUM(montant) AS encaissement,
+            SUM(commission) AS commission,
+            COUNT(*)::int AS nombre
+     FROM encaissements
+     WHERE import_id = $1
+       AND LOWER(TRIM(client)) = LOWER(TRIM($2))
+       AND date_encaissement IS NOT NULL
+     GROUP BY DATE_TRUNC('month', date_encaissement)
+     ORDER BY DATE_TRUNC('month', date_encaissement) DESC
+     LIMIT 12`,
+    [latestImport.id, clientName]
+  );
+
+  return {
+    import: latestImport,
+    client: clientName,
+    rows: rows.map((row) => ({
+      mois: row.mois,
+      encaissement: Number(row.encaissement || 0),
+      commission: Number(row.commission || 0),
+      nombre: row.nombre,
+    })),
+  };
+}
+
 async function getEncaissementRanking(period, group) {
   const column = GROUP_COLUMNS[group];
   const months = PERIOD_MONTHS[period];
@@ -339,4 +377,5 @@ module.exports = {
   ensureEncaissementTables,
   getEncaissementRanking,
   getCurrentMonthRanking,
+  getClientMonthlyHistory,
 };

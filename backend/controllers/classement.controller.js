@@ -1,5 +1,9 @@
 const { getPerformanceDashboard } = require('../services/performance.service');
-const { getEncaissementRanking, getCurrentMonthRanking } = require('../services/classement.service');
+const {
+  getEncaissementRanking,
+  getCurrentMonthRanking,
+  getClientMonthlyHistory,
+} = require('../services/classement.service');
 
 async function getClassement(req, res, next) {
   try {
@@ -36,7 +40,23 @@ async function getEncaissementsClassement(req, res, next) {
   }
 }
 
+async function getClientMonthlyHistoryController(req, res, next) {
+  try {
+    const clientName = String(req.query.client || '').trim();
+    if (!clientName) {
+      const error = new Error('Le nom du client est requis.');
+      error.statusCode = 400;
+      throw error;
+    }
+    const data = await getClientMonthlyHistory(clientName);
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   getClassement,
   getEncaissementsClassement,
+  getClientMonthlyHistoryController,
 };

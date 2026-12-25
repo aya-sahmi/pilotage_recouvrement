@@ -685,6 +685,10 @@ function ImportsPage() {
   return (
     <>
       <SectionTitle title="Imports" subtitle={`Import des fichiers Excel (${NETLIFY_IMPORTS ? '50' : '300'} Mo maximum par fichier)`} />
+      <p className="mb-4 text-sm text-slate-300">
+        Chaque nouvel import de classement ou d’encaissements remplace les données et l’historique précédents du même type.
+        En cas d’échec, les données précédentes sont conservées. Les imports de portefeuille ne sont pas concernés.
+      </p>
       {importing && <p className="mb-4 text-cyan-300">Import en cours, veuillez patienter…</p>}
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
@@ -1489,6 +1493,9 @@ function TVPerformanceSlide() {
 function TVPortfolioSlide({ variant }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [clientHistory, setClientHistory] = useState(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
   const isResponsibleRanking = variant === 'responsables';
 
   useEffect(() => {
@@ -1519,6 +1526,22 @@ function TVPortfolioSlide({ variant }) {
   const importedAt = (rankingImport) => rankingImport?.date_import
     ? new Date(rankingImport.date_import).toLocaleDateString('fr-FR')
     : 'Aucun import disponible';
+
+  const openClientHistory = (clientName) => {
+    setClientHistory({ name: clientName, rows: [] });
+    setHistoryLoading(true);
+    setHistoryError('');
+    apiFetch(`/classement/client-history?client=${encodeURIComponent(clientName)}`)
+      .then((payload) => setClientHistory({ name: clientName, rows: payload.rows || [] }))
+      .catch((requestError) => setHistoryError(requestError.message || 'Historique indisponible.'))
+      .finally(() => setHistoryLoading(false));
+  };
+
+  const closeClientHistory = () => {
+    setClientHistory(null);
+    setHistoryLoading(false);
+    setHistoryError('');
+  };
 
   return (
     <section className="min-h-screen px-4 ">
@@ -1591,7 +1614,13 @@ function TVPortfolioSlide({ variant }) {
           {clientRows.length ? (
             <div className="grid gap-2 pr-1 sm:grid-cols-2 xl:grid-cols-4">
               {clientRows.map((row, index) => (
-                <article key={row.id} className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-2 py-1.5 2xl:gap-3 2xl:px-3">
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => openClientHistory(row.nom)}
+                  className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-2 py-1.5 text-left transition hover:border-cyan-300/40 hover:bg-cyan-300/5 2xl:gap-3 2xl:px-3"
+                  title={`Afficher l’historique mensuel de ${row.nom}`}
+                >
                   <span className="w-7 shrink-0 text-center text-xs font-black text-cyan-200 2xl:text-sm">#{index + 1}</span>
                   <TVAvatar name={row.nom} photoUrl={row.photo_url} className="h-11 w-11 text-sm 2xl:h-14 2xl:w-14" />
                   <div className="min-w-0 flex-1">
@@ -1601,7 +1630,7 @@ function TVPortfolioSlide({ variant }) {
                       <span className="text-emerald-300">{formatCurrencyPrecise(row.commission_srm)}</span>
                     </div>
                   </div>
-                </article>
+                </button>
               ))}
             </div>
           ) : (
@@ -1616,6 +1645,63 @@ function TVPortfolioSlide({ variant }) {
         </section>
         )}
       </div>
+
+      {clientHistory && !isResponsibleRanking ? (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+            onClick={closeClientHistory}
+          >
+            <div
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-3xl rounded-3xl border border-cyan-300/20 bg-slate-900 p-5 shadow-2xl md:p-6"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Historique mensuel de ${clientHistory.name}`}
+            >
+              <div className="mb-5 flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.25em] text-cyan-300">Historique mensuel</p>
+                  <h2 className="mt-1 text-2xl font-black text-white">{clientHistory.name}</h2>
+                </div>
+                <button type="button" onClick={closeClientHistory} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-bold text-slate-200 hover:bg-white/10">
+                  Fermer
+                </button>
+              </div>
+
+              {historyLoading ? (
+                <p className="py-10 text-center text-slate-300">Chargement de l’historique…</p>
+              ) : historyError ? (
+                <p className="py-10 text-center text-rose-300">{historyError}</p>
+              ) : clientHistory.rows.length ? (
+                <div className="max-h-[60vh] overflow-y-auto">
+                  <div className="mb-2 grid grid-cols-[1fr_1fr_1fr] gap-3 px-3 text-[10px] uppercase tracking-[0.2em] text-slate-400">
+                    <span>Mois</span>
+                    <span className="text-right">Encaissement</span>
+                    <span className="text-right">Commission</span>
+                  </div>
+                  <div className="space-y-2">
+                    {clientHistory.rows.map((row) => (
+                      <div key={row.mois} className="grid grid-cols-[1fr_1fr_1fr] items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-3 py-3">
+                        <span className="font-bold text-white">
+                          {(() => {
+                            const match = String(row.mois || '').match(/^(\d{4})-(\d{2})$/);
+                            if (!match) return 'Mois invalide';
+                            const [, year, month] = match;
+                            return new Date(Number(year), Number(month) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+                          })()}
+                        </span>
+                        <span className="text-right font-bold text-slate-100">{formatCurrencyPrecise(row.encaissement)}</span>
+                        <span className="text-right font-bold text-emerald-300">{formatCurrencyPrecise(row.commission)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="py-10 text-center text-slate-400">Aucun encaissement mensuel trouvé pour ce client.</p>
+              )}
+            </div>
+          </div>
+        ) : null}
     </section>
   );
 }
@@ -2140,7 +2226,12 @@ function TVPage() {
           <button aria-label="Écran précédent" onClick={() => changeScreen(-1)} className="rounded-xl border border-white/10 bg-white/5 p-3 text-white transition hover:bg-white/15">
             <ChevronLeft className="h-5 w-5" />
           </button>
-          <button onClick={() => setPaused((value) => !value)} className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/15">
+          <button
+            type="button"
+            aria-pressed={paused}
+            onClick={() => setPaused((value) => !value)}
+            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/15"
+          >
             {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             {paused ? 'Reprendre' : 'Pause'}
           </button>
@@ -2161,27 +2252,18 @@ function TVPage() {
       {fullscreenError && <p role="alert" className="mt-3 text-right text-sm text-rose-300">{fullscreenError}</p>}
 
       <main className="flex-1" onTouchStart={(event) => { touchStartX.current = event.touches[0].clientX; }} onTouchEnd={(event) => { const delta = event.changedTouches[0].clientX - touchStartX.current; if (Math.abs(delta) > 70) changeScreen(delta < 0 ? 1 : -1); }}>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeScreen.id}
-            initial={{ opacity: 0, x: 48, filter: 'blur(8px)' }}
-            animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, x: -48, filter: 'blur(8px)' }}
-            transition={{ duration: 0.55, ease: 'easeInOut' }}
-            className="h-full"
-          >
-            <TVSlideContent
-              screenId={activeScreen.id}
-              dailyCallsProps={{
-                date: dailyDate,
-                onDateChange: setDailyDate,
-                data: dailyCalls,
-                loading: dailyCallsLoading,
-                error: dailyCallsError,
-              }}
-            />
-          </motion.div>
-        </AnimatePresence>
+        <div key={activeScreen.id} className="h-full">
+          <TVSlideContent
+            screenId={activeScreen.id}
+            dailyCallsProps={{
+              date: dailyDate,
+              onDateChange: setDailyDate,
+              data: dailyCalls,
+              loading: dailyCallsLoading,
+              error: dailyCallsError,
+            }}
+          />
+        </div>
       </main>
 
       <footer className="mt-auto flex items-center justify-between gap-4 border-t border-white/10 pt-4 text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">
