@@ -2134,13 +2134,18 @@ function TVSlideContent({ screenId, dailyCallsProps }) {
 
 function TVPage() {
   const [screenIndex, setScreenIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [fullscreenError, setFullscreenError] = useState('');
   const [dailyDate, setDailyDate] = useState(() => toLocalDateInputValue(new Date()));
   const [dailyCallsResult, setDailyCallsResult] = useState(null);
   const navigate = useNavigate();
   const touchStartX = useRef(0);
+  const pausedRef = useRef(false);
+  const playbackButtonRef = useRef(null);
+  const pauseIconRef = useRef(null);
+  const playIconRef = useRef(null);
+  const playbackLabelRef = useRef(null);
+  const footerStatusRef = useRef(null);
   const activeScreen = tvScreens[screenIndex];
   const isDailyCallsScreen = activeScreen.id === 'calls-daily' || activeScreen.id === 'calls-rankings';
   const dailyCalls = dailyCallsResult?.date === dailyDate ? dailyCallsResult.data : null;
@@ -2154,12 +2159,26 @@ function TVPage() {
   }, []);
 
   useEffect(() => {
-    if (paused) return undefined;
     const timer = setInterval(() => {
-      setScreenIndex((current) => (current + 1) % tvScreens.length);
+      if (!pausedRef.current) {
+        setScreenIndex((current) => (current + 1) % tvScreens.length);
+      }
     }, 18000);
     return () => clearInterval(timer);
-  }, [paused]);
+  }, []);
+
+  const togglePlayback = () => {
+    const nextPaused = !pausedRef.current;
+    pausedRef.current = nextPaused;
+
+    if (playbackButtonRef.current) {
+      playbackButtonRef.current.setAttribute('aria-pressed', String(nextPaused));
+    }
+    if (pauseIconRef.current) pauseIconRef.current.classList.toggle('hidden', nextPaused);
+    if (playIconRef.current) playIconRef.current.classList.toggle('hidden', !nextPaused);
+    if (playbackLabelRef.current) playbackLabelRef.current.textContent = nextPaused ? 'Reprendre' : 'Pause';
+    if (footerStatusRef.current) footerStatusRef.current.textContent = nextPaused ? 'Lecture en pause' : 'Défilement automatique';
+  };
 
   useEffect(() => {
     if (!isDailyCallsScreen) return undefined;
@@ -2227,13 +2246,15 @@ function TVPage() {
             <ChevronLeft className="h-5 w-5" />
           </button>
           <button
+            ref={playbackButtonRef}
             type="button"
-            aria-pressed={paused}
-            onClick={() => setPaused((value) => !value)}
+            aria-pressed="false"
+            onClick={togglePlayback}
             className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white transition hover:bg-white/15"
           >
-            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-            {paused ? 'Reprendre' : 'Pause'}
+            <span ref={pauseIconRef}><Pause className="h-4 w-4" /></span>
+            <span ref={playIconRef} className="hidden"><Play className="h-4 w-4" /></span>
+            <span ref={playbackLabelRef}>Pause</span>
           </button>
           <button aria-label="Écran suivant" onClick={() => changeScreen(1)} className="rounded-xl border border-white/10 bg-white/5 p-3 text-white transition hover:bg-white/15">
             <ChevronRight className="h-5 w-5" />
@@ -2267,7 +2288,7 @@ function TVPage() {
       </main>
 
       <footer className="mt-auto flex items-center justify-between gap-4 border-t border-white/10 pt-4 text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">
-        <span>{paused ? 'Lecture en pause' : 'Défilement automatique'}</span>
+        <span ref={footerStatusRef}>Défilement automatique</span>
         <div className="flex items-center gap-2">
           {tvScreens.map((screen, index) => (
             <button
